@@ -54,7 +54,12 @@ CREATE INDEX IF NOT EXISTS idx_vf_tasks_workspace_updated
 ALTER PUBLICATION supabase_realtime ADD TABLE public.vf_categories;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.vf_tasks;
 
--- 4. Row Level Security (Workspace-code access for personal multi-device sync)
+-- 4. Explicit Table Grants for Supabase publishable/anon keys
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.vf_categories TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.vf_tasks TO anon, authenticated;
+
+-- 5. Row Level Security (Workspace-code access for personal multi-device sync)
 ALTER TABLE public.vf_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vf_tasks ENABLE ROW LEVEL SECURITY;
 

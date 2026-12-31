@@ -164,7 +164,7 @@ export function getDefaultSettings(): AppSettings {
     supabaseUrl: import.meta.env.VITE_SUPABASE_URL || '',
     supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY || '',
     workspaceId: generateWorkspaceCode(),
-    cloudSyncEnabled: false,
+    cloudSyncEnabled: Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY),
     geminiApiKey: '',
     useGeminiParser: false,
     deviceName: isElectron ? 'Windows PC' : 'Mobile / Web',
