@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+dist/
+dev-dist/
+.env
+.env.local
+
+# Netlify local state
+.netlify/
+
+# Electron / OS
+release/
+*.log
+.DS_Store
+Thumbs.db
+
+# Capacitor generated native folders (keep config)
+android/app/build/
+ios/
