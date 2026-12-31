@@ -123,6 +123,8 @@ export default function App() {
   const categoriesRef = useRef(categories);
   const firedAlarmKeysRef = useRef<Set<string>>(new Set());
 
+  const advMinutes = settings.advanceReminderEnabled !== false ? (settings.advanceReminderMinutes || 15) : 0;
+
   useEffect(() => {
     tasksRef.current = tasks;
     saveTasks(tasks);
@@ -142,10 +144,10 @@ export default function App() {
     const root = document.documentElement;
     if (settings.theme === 'dark') {
       root.classList.add('dark');
-      document.body.className = 'bg-[#0B0F1A] text-slate-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200';
+      document.body.className = 'bg-black text-white antialiased selection:bg-[#FF5F00]/30 selection:text-white';
     } else {
       root.classList.remove('dark');
-      document.body.className = 'bg-slate-50 text-slate-900 antialiased selection:bg-indigo-500/20 selection:text-indigo-900';
+      document.body.className = 'bg-white text-zinc-950 antialiased selection:bg-[#FF5F00]/20 selection:text-black';
     }
   }, [settings]);
 
@@ -162,17 +164,14 @@ export default function App() {
     setTimeout(() => setHighlightedTaskId((cur) => (cur === taskId ? null : cur)), 1600);
   }, []);
 
-  // Init mobile alarms & notification permission
+  // Init mobile alarms (main + 15-min advance)
   useEffect(() => {
     initializeMobileAlarms().then((ok) => {
-      if (ok) syncAllMobileAlarms(tasksRef.current);
+      if (ok) syncAllMobileAlarms(tasksRef.current, advMinutes);
     });
-    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
-      // Request gently on first click instead of blocking load
-    }
-  }, []);
+  }, [advMinutes]);
 
-  // Global keyboard shortcut: Ctrl+Shift+V or Alt+M opens voice overlay
+  // Global keyboard shortcuts: Ctrl+Shift+V or Alt+M opens voice overlay
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'v') || (e.altKey && e.key.toLowerCase() === 'm')) {
@@ -227,7 +226,7 @@ export default function App() {
       if (remote.categories.length === 0 && remote.tasks.length === 0 && tasksRef.current.length > 0) {
         await pushAllLocalState(settings, mergedTasks, mergedCats);
       }
-      syncAllMobileAlarms(mergedTasks);
+      syncAllMobileAlarms(mergedTasks, advMinutes);
       setSyncState({
         status: 'synced',
         lastSyncedAt: new Date().toISOString(),
@@ -241,9 +240,8 @@ export default function App() {
         errorMessage: err instanceof Error ? err.message : 'Sync failed',
       }));
     }
-  }, [settings]);
+  }, [settings, advMinutes]);
 
-  // Realtime subscription + reconnect handlers
   useEffect(() => {
     if (!settings.cloudSyncEnabled || !settings.supabaseUrl || !settings.supabaseAnonKey) {
       setSyncState((prev) => ({ ...prev, status: 'local' }));
@@ -263,7 +261,7 @@ export default function App() {
           }
           return [incoming, ...prev];
         });
-        scheduleMobileAlarm(incoming);
+        scheduleMobileAlarm(incoming, advMinutes);
       },
       onCategoryChange: (incoming) => {
         setCategories((prev) => {
@@ -298,15 +296,15 @@ export default function App() {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('focus', onFocus);
     };
-  }, [settings.cloudSyncEnabled, settings.supabaseUrl, settings.supabaseAnonKey, settings.workspaceId, performFullSync]);
+  }, [settings.cloudSyncEnabled, settings.supabaseUrl, settings.supabaseAnonKey, settings.workspaceId, performFullSync, advMinutes]);
 
-  // -------- Alarm & Reminder Engine (checks every 1 second) --------
+  // -------- Alarm & 15-Minute Advance Reminder Engine --------
   useEffect(() => {
     const id = window.setInterval(() => {
       const now = Date.now();
-      setClockTick((t) => (t + 1) % 60); // refresh countdowns every minute
+      setClockTick((t) => (t + 1) % 60);
 
-      if (ringingAlarm) return; // Wait for user to handle active alarm
+      if (ringingAlarm) return;
 
       for (const task of tasksRef.current) {
         if (task.isDeleted || task.isCompleted || !task.isReminder) continue;
@@ -325,20 +323,61 @@ export default function App() {
           }
         }
 
-        if (!triggerMs || firedAlarmKeysRef.current.has(triggerKey)) continue;
-        // Never fire an alarm immediately for a time that had already passed when the task was created/updated!
+        if (!triggerMs) continue;
         const scheduledAtMs = task.snoozedUntil
           ? new Date(task.updatedAt).getTime()
           : new Date(task.createdAt).getTime();
+
+        // 1) Check 15-minute Advance Reminder (only for main scheduled times, NOT snoozes)
+        if (!task.snoozedUntil && advMinutes > 0) {
+          const advMs = triggerMs - advMinutes * 60000;
+          const advKey = `${task.id}|adv|${advMinutes}|${task.dueDate}|${task.dueTime}`;
+          if (!firedAlarmKeysRef.current.has(advKey)) {
+            const advWasAlreadyPast = !Number.isNaN(scheduledAtMs) && advMs < scheduledAtMs - 60000;
+            if (advWasAlreadyPast || now >= triggerMs - 5000) {
+              firedAlarmKeysRef.current.add(advKey);
+            } else if (now >= advMs && now < triggerMs - 5000) {
+              firedAlarmKeysRef.current.add(advKey);
+              setRingingAlarm({
+                taskId: task.id,
+                taskNumber: task.taskNumber,
+                title: task.title,
+                categoryName: task.categoryName,
+                dueDate: task.dueDate,
+                dueTime: task.dueTime || null,
+                isImportant: task.isImportant,
+                triggeredAt: new Date().toISOString(),
+                kind: 'advance',
+                minutesBefore: advMinutes,
+              });
+              if (settings.alarmSoundEnabled) {
+                soundEngine.playSaveChime(Math.min(0.32, settings.alarmVolume * 0.65));
+              }
+              const nTitle = `In ${advMinutes} min · #${task.taskNumber} (${task.categoryName})`;
+              if (window.desktopAPI) {
+                window.desktopAPI.notify({ title: nTitle, body: task.title }).catch(() => undefined);
+              } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                try {
+                  new Notification(nTitle, { body: task.title, icon: './icon-192.png' });
+                } catch {
+                  // ignore
+                }
+              }
+              break;
+            }
+          }
+        }
+
+        // 2) Check Exact Main Alarm
+        if (firedAlarmKeysRef.current.has(triggerKey)) continue;
         const wasAlreadyPastWhenSaved = !Number.isNaN(scheduledAtMs) && triggerMs < scheduledAtMs - 60000;
         if (wasAlreadyPastWhenSaved) {
           firedAlarmKeysRef.current.add(triggerKey);
           continue;
         }
-        // Fire only when the actual scheduled time arrives (within the last 24h) and not already fired
         if (now >= triggerMs && now - triggerMs < 24 * 60 * 60 * 1000 && task.alarmFiredAt !== triggerKey) {
           firedAlarmKeysRef.current.add(triggerKey);
-          const alarmPayload: RingingAlarm = {
+          setRingingAlarm({
             taskId: task.id,
             taskNumber: task.taskNumber,
             title: task.title,
@@ -347,11 +386,10 @@ export default function App() {
             dueTime: task.dueTime || null,
             isImportant: task.isImportant,
             triggeredAt: new Date().toISOString(),
-          };
-          setRingingAlarm(alarmPayload);
+            kind: 'main',
+          });
           soundEngine.startAlarmLoop(settings.alarmTone, settings.alarmVolume, settings.alarmSoundEnabled);
 
-          // Native desktop / browser notification
           const nTitle = `${task.isImportant ? '★ IMPORTANT · ' : ''}Alarm #${task.taskNumber} (${task.categoryName})`;
           if (window.desktopAPI) {
             window.desktopAPI.showAlarmWindow({ title: nTitle, body: task.title }).catch(() => undefined);
@@ -367,7 +405,7 @@ export default function App() {
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [ringingAlarm, settings.alarmSoundEnabled, settings.alarmTone, settings.alarmVolume]);
+  }, [ringingAlarm, settings.alarmSoundEnabled, settings.alarmTone, settings.alarmVolume, advMinutes]);
 
   // -------- Category Helpers --------
   const ensureCategory = useCallback(
@@ -398,7 +436,7 @@ export default function App() {
     [queueAndFlush, showToast]
   );
 
-  // -------- Deterministic Sorting: Pending first, Important FIRST, then Time --------
+  // -------- Sorting: Pending first, Important FIRST, then Time --------
   const sortTasks = useCallback((list: Task[]) => {
     return [...list].sort((a, b) => {
       if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
@@ -414,15 +452,9 @@ export default function App() {
     const alive = tasks.filter((t) => !t.isDeleted);
     let list: Task[] = alive;
 
-    if (view === 'today') {
-      list = alive.filter((t) => t.dueDate === selectedDate);
-    } else if (view === 'important') {
-      list = alive.filter((t) => t.isImportant);
-    } else if (view === 'reminders') {
-      list = alive.filter((t) => t.isReminder);
-    } else if (view === 'all') {
-      list = alive;
-    }
+    if (view === 'today') list = alive.filter((t) => t.dueDate === selectedDate);
+    else if (view === 'important') list = alive.filter((t) => t.isImportant);
+    else if (view === 'reminders') list = alive.filter((t) => t.isReminder);
 
     if (selectedCategoryId && view !== 'categories') {
       const cat = categories.find((c) => c.id === selectedCategoryId);
@@ -446,9 +478,7 @@ export default function App() {
       );
     }
 
-    if (hideCompleted) {
-      list = list.filter((t) => !t.isCompleted);
-    }
+    if (hideCompleted) list = list.filter((t) => !t.isCompleted);
 
     if (view === 'all' || view === 'reminders' || view === 'important') {
       return [...list].sort((a, b) => {
@@ -480,7 +510,6 @@ export default function App() {
       const sameDayTasks = tasksRef.current.filter((t) => !t.isDeleted && t.dueDate === data.dueDate);
       const nextNum = sameDayTasks.reduce((max, t) => Math.max(max, t.taskNumber || 0), 0) + 1;
 
-      // Enforce RULE #5 strictly
       const hasTime = Boolean(data.dueTime);
       const isReminder = hasTime || data.isReminder;
 
@@ -505,15 +534,13 @@ export default function App() {
 
       setTasks((prev) => [task, ...prev]);
       queueAndFlush('task', 'upsert', task);
-      scheduleMobileAlarm(task);
+      scheduleMobileAlarm(task, advMinutes);
       soundEngine.playSaveChime(0.16);
       flashTask(task.id);
 
-      // Jump view to created task's date if user created a task for another date (e.g. 3 jan 2027)
       if (view === 'today' && task.dueDate !== selectedDate) {
         setSelectedDate(task.dueDate);
       }
-
       if (typeof Notification !== 'undefined' && Notification.permission === 'default' && isReminder) {
         Notification.requestPermission().catch(() => undefined);
       }
@@ -523,7 +550,7 @@ export default function App() {
       const alarmMsg = isReminder && task.dueTime
         ? alreadyPast
           ? ` · Note: ${formatTime12(task.dueTime)} already passed today (alarm skipped)`
-          : ` · Alarm set for ${formatReadableDate(task.dueDate)} at ${formatTime12(task.dueTime)}`
+          : ` · Alarm ${formatReadableDate(task.dueDate)} ${formatTime12(task.dueTime)}${advMinutes > 0 ? ` (-${advMinutes}m reminder)` : ''}`
         : '';
       showToast(`Saved #${task.taskNumber} in ${cat.name}${alarmMsg}`, alreadyPast ? 'warning' : 'success');
       if (settings.speakConfirmations && data.sourceLanguage && data.sourceLanguage !== 'manual') {
@@ -531,7 +558,7 @@ export default function App() {
       }
       return task;
     },
-    [ensureCategory, flashTask, queueAndFlush, selectedDate, settings.speakConfirmations, settings.voiceLanguage, showToast, view]
+    [advMinutes, ensureCategory, flashTask, queueAndFlush, selectedDate, settings.speakConfirmations, settings.voiceLanguage, showToast, view]
   );
 
   const toggleTaskComplete = useCallback(
@@ -551,27 +578,22 @@ export default function App() {
         cancelMobileAlarm(task.id);
         soundEngine.playCompleteChime(0.18);
       } else {
-        scheduleMobileAlarm(updated);
+        scheduleMobileAlarm(updated, advMinutes);
         soundEngine.playReopenTick(0.14);
       }
       flashTask(task.id);
-
       showToast(
         nextCompleted ? `Task "${task.title}" marked over` : `Task "${task.title}" reopened`,
         nextCompleted ? 'success' : 'info',
         () => toggleTaskComplete(updated, !nextCompleted)
       );
     },
-    [flashTask, queueAndFlush, showToast]
+    [advMinutes, flashTask, queueAndFlush, showToast]
   );
 
   const toggleTaskImportant = useCallback(
     (task: Task) => {
-      const updated: Task = {
-        ...task,
-        isImportant: !task.isImportant,
-        updatedAt: new Date().toISOString(),
-      };
+      const updated: Task = { ...task, isImportant: !task.isImportant, updatedAt: new Date().toISOString() };
       setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
       queueAndFlush('task', 'upsert', updated);
       showToast(updated.isImportant ? 'Pinned to top as Important' : 'Removed Important priority', 'info');
@@ -627,16 +649,15 @@ export default function App() {
         };
         setTasks((prev) => prev.map((t) => (t.id === existing.id ? updated : t)));
         queueAndFlush('task', 'upsert', updated);
-        scheduleMobileAlarm(updated);
+        scheduleMobileAlarm(updated, advMinutes);
         showToast('Task updated', 'success');
       } else {
         createTaskFromData({ ...data, sourceLanguage: 'manual' });
       }
     },
-    [createTaskFromData, ensureCategory, queueAndFlush, showToast]
+    [advMinutes, createTaskFromData, ensureCategory, queueAndFlush, showToast]
   );
 
-  // -------- Voice / Smart Command Executor --------
   const executeParsedCommand = useCallback(
     (cmd: ParsedCommand) => {
       soundEngine.unlock();
@@ -654,7 +675,6 @@ export default function App() {
         return;
       }
 
-      // Find target task by visible position OR persistent taskNumber!
       const num = cmd.targetTaskNumber;
       if (!num || num <= 0) {
         showToast('Could not find which task number you meant.', 'error');
@@ -728,31 +748,23 @@ export default function App() {
     setRingingAlarm(null);
     if (!task) return;
     const snoozedIso = new Date(Date.now() + minutes * 60000).toISOString();
-    const updated: Task = {
-      ...task,
-      snoozedUntil: snoozedIso,
-      updatedAt: new Date().toISOString(),
-    };
+    const updated: Task = { ...task, snoozedUntil: snoozedIso, updatedAt: new Date().toISOString() };
     setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
     queueAndFlush('task', 'upsert', updated);
-    scheduleMobileAlarm(updated);
+    scheduleMobileAlarm(updated, advMinutes);
     showToast(`Alarm snoozed for ${minutes} min`, 'info');
   };
 
   const handleAlarmDismiss = (taskId: string) => {
     soundEngine.stopAlarmLoop();
+    const currentKind = ringingAlarm?.kind;
     const task = tasksRef.current.find((t) => t.id === taskId);
     setRingingAlarm(null);
-    if (!task) return;
+    if (!task || currentKind === 'advance') return; // Keep main alarm active when dismissing 15m advance notice!
     const triggerKey = task.snoozedUntil
       ? `${task.id}|snooze|${task.snoozedUntil}`
       : `${task.id}|${task.dueDate}|${task.dueTime}`;
-    const updated: Task = {
-      ...task,
-      alarmFiredAt: triggerKey,
-      snoozedUntil: null,
-      updatedAt: new Date().toISOString(),
-    };
+    const updated: Task = { ...task, alarmFiredAt: triggerKey, snoozedUntil: null, updatedAt: new Date().toISOString() };
     setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
     queueAndFlush('task', 'upsert', updated);
   };
@@ -762,12 +774,13 @@ export default function App() {
     setRingingAlarm({
       taskId: '__test__',
       taskNumber: 1,
-      title: 'Test Alarm — Pay supplier at 17:00',
-      categoryName: 'Business',
+      title: 'Test Alarm — Meet friend at 9:30 PM',
+      categoryName: 'Personal',
       dueDate: todayKey(),
-      dueTime: '17:00',
+      dueTime: '21:30',
       isImportant: true,
       triggeredAt: new Date().toISOString(),
+      kind: 'main',
     });
     soundEngine.startAlarmLoop(settings.alarmTone, settings.alarmVolume, settings.alarmSoundEnabled);
   };
@@ -780,7 +793,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `voiceflow-backup-${todayKey()}.json`;
+    a.download = `astrix-backup-${todayKey()}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Backup exported as JSON', 'success');
@@ -806,6 +819,8 @@ export default function App() {
     setTasks(getStarterTasks());
     showToast('Demo tasks restored', 'info');
   };
+
+  const toggleTheme = () => setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }));
 
   // -------- Derived Stats --------
   const aliveTasks = useMemo(() => tasks.filter((t) => !t.isDeleted), [tasks]);
@@ -854,7 +869,7 @@ export default function App() {
     }
     if (syncState.status === 'syncing' || syncState.status === 'connecting') {
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2.5 py-1 text-[11px] font-semibold text-indigo-400">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB]/15 border border-[#2563EB]/30 px-2.5 py-1 text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA]">
           <RefreshCw className="w-3.5 h-3.5 animate-spin" />
           Syncing
         </span>
@@ -862,7 +877,7 @@ export default function App() {
     }
     if (syncState.status === 'offline') {
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-[11px] font-semibold text-amber-400">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FF5F00]/15 border border-[#FF5F00]/30 px-2.5 py-1 text-[11px] font-semibold text-[#FF5F00]">
           <WifiOff className="w-3.5 h-3.5" />
           Offline{syncState.pendingCount > 0 ? ` (${syncState.pendingCount})` : ''}
         </span>
@@ -872,28 +887,32 @@ export default function App() {
       <button
         type="button"
         onClick={() => setView('settings')}
-        className="inline-flex items-center gap-1.5 rounded-full bg-slate-200/70 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 transition cursor-pointer"
+        className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:border-[#FF5F00] transition cursor-pointer"
         title="Configure Supabase Cloud Sync"
       >
         <CloudOff className="w-3.5 h-3.5" />
-        Local Mode
+        Local
       </button>
     );
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-[#0B0F1A] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex bg-white dark:bg-black text-zinc-950 dark:text-white">
       {/* ======== DESKTOP SIDEBAR ======== */}
-      <aside className="hidden lg:flex flex-col w-64 shrink-0 border-r border-slate-200 dark:border-slate-800/80 bg-white/80 dark:bg-[#0D1322]/90 p-4 sticky top-0 h-screen">
-        {/* Brand */}
-        <div className="flex items-center gap-2.5 px-2 mb-6">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-white shadow-lg shadow-indigo-500/30">
-            <Mic className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="font-display font-extrabold text-base tracking-tight leading-none">VoiceFlow</div>
-            <div className="text-[10px] font-semibold uppercase tracking-widest text-indigo-500 mt-1">
-              Tasks & Alarms
+      <aside className="hidden lg:flex flex-col w-64 shrink-0 border-r border-zinc-200 dark:border-zinc-900 bg-zinc-50 dark:bg-[#050505] p-4 sticky top-0 h-screen">
+        {/* Brand Logo & Name */}
+        <div className="flex items-center gap-3 px-1.5 mb-6">
+          <img
+            src="./logo.png"
+            alt="Astrix To Do List"
+            className="h-11 w-11 rounded-2xl bg-white p-1 border border-zinc-200 dark:border-zinc-800 object-contain shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="font-display font-extrabold text-[15px] tracking-tight leading-tight text-zinc-950 dark:text-white truncate">
+              Astrix
+            </div>
+            <div className="text-[11px] font-bold tracking-wide text-[#FF5F00] truncate">
+              To Do List
             </div>
           </div>
         </div>
@@ -905,11 +924,11 @@ export default function App() {
             soundEngine.unlock();
             setIsVoiceOpen(true);
           }}
-          className="mb-5 flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-600 py-3 px-4 text-sm font-bold text-white shadow-lg shadow-indigo-500/30 hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+          className="mb-5 flex items-center justify-center gap-2 rounded-2xl bg-[#FF5F00] hover:bg-[#e85600] py-3 px-4 text-sm font-bold text-white active:scale-[0.98] transition cursor-pointer"
         >
           <Mic className="w-4 h-4" />
           Speak Task
-          <span className="ml-auto rounded bg-white/20 px-1.5 py-0.5 text-[9px] font-semibold">
+          <span className="ml-auto rounded bg-black/20 px-1.5 py-0.5 text-[9px] font-semibold">
             {currentLang.short}
           </span>
         </button>
@@ -918,30 +937,29 @@ export default function App() {
         <nav className="space-y-1 mb-6">
           {[
             { id: 'today' as ViewMode, label: 'By Date', icon: CalendarDays, count: todayTasks.filter((t) => !t.isCompleted).length },
-            { id: 'important' as ViewMode, label: 'Important First', icon: Star, count: importantCount, accent: 'text-amber-400' },
-            { id: 'reminders' as ViewMode, label: 'Alarms', icon: Bell, count: reminderCount, accent: 'text-rose-400' },
+            { id: 'important' as ViewMode, label: 'Important First', icon: Star, count: importantCount, accent: 'text-[#FF5F00]' },
+            { id: 'reminders' as ViewMode, label: 'Alarms', icon: Bell, count: reminderCount, accent: 'text-[#2563EB] dark:text-[#60A5FA]' },
             { id: 'all' as ViewMode, label: 'All Tasks', icon: Layers, count: aliveTasks.filter((t) => !t.isCompleted).length },
             { id: 'categories' as ViewMode, label: 'Categories', icon: FolderKanban, count: categories.length },
           ].map((item) => {
             const Icon = item.icon;
-            const active = view === item.id && !(item.id === 'today' && selectedCategoryId);
+            const active = view === item.id && !selectedCategoryId;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => {
                   setView(item.id);
-                  if (item.id !== 'today') setSelectedCategoryId(null);
-                  else setSelectedCategoryId(null);
+                  setSelectedCategoryId(null);
                 }}
                 className={[
                   'w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium transition cursor-pointer',
                   active
-                    ? 'bg-indigo-600/15 text-indigo-600 dark:text-indigo-300 font-semibold border border-indigo-500/25'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent',
+                    ? 'bg-zinc-950 dark:bg-white text-white dark:text-black font-bold'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-900 hover:text-zinc-950 dark:hover:text-white',
                 ].join(' ')}
               >
-                <Icon className={`w-4 h-4 ${item.accent || ''}`} />
+                <Icon className={`w-4 h-4 ${active ? '' : item.accent || ''}`} />
                 <span className="flex-1 text-left">{item.label}</span>
                 <span className="text-[11px] font-bold tabular-nums opacity-70">{item.count}</span>
               </button>
@@ -949,13 +967,13 @@ export default function App() {
           })}
         </nav>
 
-        {/* Categories list */}
+        {/* Categories */}
         <div className="flex items-center justify-between px-2 mb-2">
-          <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Categories</span>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">Categories</span>
           <button
             type="button"
             onClick={() => setView('categories')}
-            className="text-[11px] font-semibold text-indigo-400 hover:underline cursor-pointer"
+            className="text-[11px] font-semibold text-[#FF5F00] hover:underline cursor-pointer"
           >
             Manage
           </button>
@@ -981,8 +999,8 @@ export default function App() {
                 className={[
                   'w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition cursor-pointer',
                   active
-                    ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
+                    ? 'bg-zinc-200 dark:bg-zinc-900 text-zinc-950 dark:text-white font-semibold'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-900/70',
                 ].join(' ')}
               >
                 <span className="flex h-6 w-6 items-center justify-center rounded-lg" style={{ backgroundColor: `${cat.color}20`, color: cat.color }}>
@@ -996,15 +1014,15 @@ export default function App() {
         </div>
 
         {/* Footer Settings */}
-        <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2">
+        <div className="mt-4 pt-3 border-t border-zinc-200 dark:border-zinc-900 flex items-center gap-2">
           <button
             type="button"
             onClick={() => setView('settings')}
             className={[
               'flex-1 flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition cursor-pointer',
               view === 'settings'
-                ? 'bg-indigo-600/15 text-indigo-400'
-                : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800',
+                ? 'bg-zinc-950 dark:bg-white text-white dark:text-black'
+                : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-900',
             ].join(' ')}
           >
             <Settings className="w-4 h-4" />
@@ -1012,11 +1030,11 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }))}
-            title="Toggle theme"
-            className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            onClick={toggleTheme}
+            title={settings.theme === 'dark' ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+            className="p-2 rounded-xl border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:border-[#FF5F00] cursor-pointer"
           >
-            {settings.theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-indigo-500" />}
+            {settings.theme === 'dark' ? <Sun className="w-4 h-4 text-[#FF5F00]" /> : <Moon className="w-4 h-4 text-[#0047AB]" />}
           </button>
         </div>
       </aside>
@@ -1024,30 +1042,51 @@ export default function App() {
       {/* ======== MAIN CONTENT ======== */}
       <main className="flex-1 min-w-0 flex flex-col pb-24 lg:pb-8">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-[#0B0F1A]/85 glass-panel px-4 sm:px-6 py-3 pt-safe">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 dark:border-zinc-900 bg-white/90 dark:bg-black/90 glass-panel px-4 sm:px-6 py-3 pt-safe">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="lg:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white">
-              <Mic className="w-4 h-4" />
-            </div>
+            <img
+              src="./logo.png"
+              alt="Astrix To Do List"
+              className="lg:hidden h-9 w-9 shrink-0 rounded-xl bg-white p-0.5 border border-zinc-200 dark:border-zinc-800 object-contain"
+            />
             <div className="min-w-0">
-              <h1 className="font-display text-lg sm:text-xl font-extrabold tracking-tight truncate">
+              <h1 className="font-display text-lg sm:text-xl font-extrabold tracking-tight truncate text-zinc-950 dark:text-white">
                 {viewTitle}
               </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {view === 'today' ? formatFullDate(selectedDate) : 'Important tasks always appear first · Speak to add or say “over task 2”'}
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                {view === 'today' ? formatFullDate(selectedDate) : 'Astrix To Do List · Important tasks first · Say “over task 2”'}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             {syncBadge()}
+            {/* Visible Day / Night Mode Toggle on both PC & Mobile */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={settings.theme === 'dark' ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2.5 py-1.5 text-[11px] font-bold text-zinc-800 dark:text-zinc-200 hover:border-[#FF5F00] transition cursor-pointer"
+            >
+              {settings.theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-[#FF5F00]" />
+                  <span className="hidden sm:inline">Day</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-[#0047AB]" />
+                  <span className="hidden sm:inline">Night</span>
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => {
                 setEditingTask(null);
                 setIsTaskModalOpen(true);
               }}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 px-3 py-1.5 text-xs font-bold hover:opacity-90 transition cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-black px-3 py-1.5 text-xs font-bold hover:opacity-90 transition cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Task
@@ -1055,7 +1094,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setView('settings')}
-              className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-300"
+              className="lg:hidden p-2 rounded-xl border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300"
             >
               <Settings className="w-4 h-4" />
             </button>
@@ -1099,7 +1138,7 @@ export default function App() {
               />
             ) : (
               <div className="space-y-4">
-                {/* Date Strip (in today view) */}
+                {/* Date Strip */}
                 {view === 'today' && (
                   <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                     {dateStrip.map((d) => {
@@ -1114,10 +1153,10 @@ export default function App() {
                           className={[
                             'relative flex flex-col items-center min-w-[60px] rounded-2xl border px-3 py-2.5 transition cursor-pointer shrink-0',
                             active
-                              ? 'border-indigo-500 bg-gradient-to-b from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/25'
+                              ? 'border-[#FF5F00] bg-[#FF5F00] text-white'
                               : d.isToday
-                                ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
-                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-600',
+                                ? 'border-zinc-950 dark:border-white bg-zinc-950 dark:bg-white text-white dark:text-black'
+                                : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-600',
                           ].join(' ')}
                         >
                           <span className="text-[10px] font-bold uppercase opacity-80">{d.dayShort}</span>
@@ -1127,10 +1166,10 @@ export default function App() {
                             <span
                               className={`mt-1 inline-flex items-center gap-0.5 rounded-full px-1.5 text-[9px] font-bold ${
                                 active
-                                  ? 'bg-white/25 text-white'
+                                  ? 'bg-black/20 text-white'
                                   : hasImp
-                                    ? 'bg-amber-500/20 text-amber-500'
-                                    : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-300'
+                                    ? 'bg-[#FF5F00]/20 text-[#FF5F00]'
+                                    : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
                               }`}
                             >
                               {hasImp ? '★' : ''} {cnt}
@@ -1144,13 +1183,13 @@ export default function App() {
                       value={selectedDate}
                       onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
                       title="Jump to any date"
-                      className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs text-slate-500 dark:text-slate-400 cursor-pointer shrink-0"
+                      className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-xs text-zinc-500 dark:text-zinc-400 cursor-pointer shrink-0"
                     />
                     {selectedDate !== todayKey() && (
                       <button
                         type="button"
                         onClick={() => setSelectedDate(todayKey())}
-                        className="rounded-xl bg-indigo-500/15 px-3 py-2 text-xs font-bold text-indigo-400 hover:bg-indigo-500/25 shrink-0 cursor-pointer"
+                        className="rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-black px-3 py-2 text-xs font-bold shrink-0 cursor-pointer"
                       >
                         Today
                       </button>
@@ -1158,18 +1197,18 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Smart Quick-Add Bar with Inline Mic */}
+                {/* Smart Quick-Add Bar */}
                 <form
                   onSubmit={handleQuickAddSubmit}
-                  className="flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/90 p-2 pl-4 shadow-sm focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition"
+                  className="flex items-center gap-2 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0A0A0A] p-2 pl-4 focus-within:border-[#FF5F00] transition"
                 >
-                  <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <Sparkles className="w-4 h-4 text-[#FF5F00] shrink-0" />
                   <input
                     type="text"
                     value={quickInput}
                     onChange={(e) => setQuickInput(e.target.value)}
-                    placeholder='Type or speak: "Call client 3 jan 2027 17:00 important category business" or "over task 2"'
-                    className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none py-1.5"
+                    placeholder='Type or speak: "Meet friend at 9:30 pm" or "over task 2"'
+                    className="flex-1 min-w-0 bg-transparent text-sm text-zinc-950 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none py-1.5"
                   />
                   <button
                     type="button"
@@ -1178,14 +1217,14 @@ export default function App() {
                       setIsVoiceOpen(true);
                     }}
                     title={`Speak in ${currentLang.label} (Ctrl+Shift+V)`}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30 hover:brightness-110 active:scale-95 transition cursor-pointer"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF5F00] hover:bg-[#e85600] text-white active:scale-95 transition cursor-pointer"
                   >
                     <Mic className="w-4 h-4" />
                   </button>
                   <button
                     type="submit"
                     disabled={!quickInput.trim()}
-                    className="hidden sm:inline-flex items-center rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950 px-3.5 py-2 text-xs font-bold disabled:opacity-35 cursor-pointer"
+                    className="hidden sm:inline-flex items-center rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-black px-3.5 py-2 text-xs font-bold disabled:opacity-35 cursor-pointer"
                   >
                     Add
                   </button>
@@ -1198,8 +1237,8 @@ export default function App() {
                     onClick={() => setSelectedCategoryId(null)}
                     className={`rounded-full px-3 py-1 text-xs font-semibold shrink-0 border transition ${
                       !selectedCategoryId
-                        ? 'bg-indigo-600 text-white border-transparent'
-                        : 'border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-300'
+                        ? 'bg-zinc-950 dark:bg-white text-white dark:text-black border-transparent'
+                        : 'border-zinc-300 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300'
                     }`}
                   >
                     All
@@ -1227,13 +1266,13 @@ export default function App() {
                 {/* Search & Filter Row */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="relative flex-1 max-w-xs">
-                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search tasks or #number..."
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 pl-8 pr-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0A0A0A] pl-8 pr-3 py-1.5 text-xs focus:border-[#FF5F00] focus:outline-none"
                     />
                   </div>
                   <div className="flex items-center gap-2 text-xs">
@@ -1243,16 +1282,16 @@ export default function App() {
                       className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 font-semibold cursor-pointer transition ${
                         hideCompleted
                           ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                          : 'border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                          : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400'
                       }`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      {hideCompleted ? 'Showing Active' : 'Hide Over'}
+                      {hideCompleted ? 'Active Only' : 'Hide Over'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setIsVoiceOpen(true)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 font-semibold text-indigo-400 hover:border-indigo-400 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 dark:border-zinc-800 px-2.5 py-1.5 font-semibold text-[#FF5F00] hover:border-[#FF5F00] cursor-pointer"
                     >
                       <Globe className="w-3.5 h-3.5" />
                       {currentLang.short}
@@ -1262,21 +1301,21 @@ export default function App() {
 
                 {/* Task List */}
                 {visibleTasks.length === 0 ? (
-                  <div className="rounded-3xl border border-dashed border-slate-300 dark:border-slate-800 bg-white/50 dark:bg-slate-900/30 py-14 px-6 text-center">
-                    <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-400">
+                  <div className="rounded-3xl border border-dashed border-zinc-300 dark:border-zinc-800 bg-zinc-50/60 dark:bg-[#050505] py-14 px-6 text-center">
+                    <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FF5F00]/12 text-[#FF5F00]">
                       <Zap className="w-7 h-7" />
                     </div>
-                    <h3 className="font-display font-bold text-base text-slate-900 dark:text-white mb-1">
+                    <h3 className="font-display font-bold text-base text-zinc-950 dark:text-white mb-1">
                       No tasks here yet
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto mb-5">
-                      Tap the glowing microphone button and speak in any language. Mention a time like “3 jan 2027 17:00” and an alarm is set automatically!
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto mb-5">
+                      Tap the microphone button and speak in any language. Mention a time like “9:30 pm” for a 15-min advance reminder and exact alarm!
                     </p>
                     <div className="flex items-center justify-center gap-2">
                       <button
                         type="button"
                         onClick={() => setIsVoiceOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#FF5F00] hover:bg-[#e85600] px-4 py-2 text-xs font-bold text-white cursor-pointer"
                       >
                         <Mic className="w-3.5 h-3.5" />
                         Speak a Task
@@ -1287,7 +1326,7 @@ export default function App() {
                           setEditingTask(null);
                           setIsTaskModalOpen(true);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 dark:border-zinc-800 px-4 py-2 text-xs font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-900 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Add Manually
@@ -1323,26 +1362,25 @@ export default function App() {
           {view !== 'settings' && (
             <aside className="hidden xl:flex flex-col w-72 shrink-0 gap-4">
               {/* Progress Card */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-gradient-to-br from-indigo-600/15 via-white dark:via-slate-900/80 to-violet-600/10 p-4">
+              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] p-4">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-500 dark:text-indigo-300">
+                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                     {formatReadableDate(selectedDate)} Progress
                   </span>
-                  <span className="font-display font-extrabold text-lg tabular-nums">{todayPct}%</span>
+                  <span className="font-display font-extrabold text-lg tabular-nums text-[#FF5F00]">{todayPct}%</span>
                 </div>
-                <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden mb-2">
+                <div className="h-2 w-full rounded-full bg-zinc-200 dark:bg-zinc-900 overflow-hidden mb-2">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-emerald-400 transition-all duration-500"
+                    className="h-full rounded-full bg-[#FF5F00] transition-all duration-500"
                     style={{ width: `${todayPct}%` }}
                   />
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 flex justify-between">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 flex justify-between">
                   <span>{todayDone} over</span>
                   <span>{todayTasks.length - todayDone} remaining</span>
                 </div>
               </div>
 
-              {/* Mini Calendar */}
               <MiniCalendar
                 selectedDate={selectedDate}
                 tasks={tasks}
@@ -1353,32 +1391,32 @@ export default function App() {
               />
 
               {/* Upcoming Alarms */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 p-4">
+              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] p-4">
                 <div className="flex items-center justify-between mb-3">
-                  <span className="font-display text-sm font-bold flex items-center gap-1.5">
-                    <Bell className="w-4 h-4 text-rose-400" />
+                  <span className="font-display text-sm font-bold flex items-center gap-1.5 text-zinc-950 dark:text-white">
+                    <Bell className="w-4 h-4 text-[#FF5F00]" />
                     Next Alarms
                   </span>
                   <button
                     type="button"
                     onClick={handleTestAlarm}
-                    className="text-[10px] font-bold text-rose-400 hover:underline cursor-pointer"
+                    className="text-[10px] font-bold text-[#FF5F00] hover:underline cursor-pointer"
                   >
                     Test
                   </button>
                 </div>
                 {upcomingAlarms.length === 0 ? (
-                  <p className="text-xs text-slate-400">No upcoming alarms scheduled.</p>
+                  <p className="text-xs text-zinc-500">No upcoming alarms scheduled.</p>
                 ) : (
                   <div className="space-y-2.5">
                     {upcomingAlarms.map(({ task, dt }) => (
-                      <div key={task.id} className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/70 dark:border-slate-800 p-2.5">
-                        <div className="text-xs font-semibold truncate">{task.title}</div>
+                      <div key={task.id} className="rounded-xl bg-zinc-50 dark:bg-black border border-zinc-200 dark:border-zinc-800 p-2.5">
+                        <div className="text-xs font-semibold truncate text-zinc-950 dark:text-white">{task.title}</div>
                         <div className="mt-1 flex items-center justify-between text-[10px]">
-                          <span className="text-slate-400 tabular-nums">
+                          <span className="text-zinc-500 dark:text-zinc-400 tabular-nums">
                             {formatReadableDate(task.dueDate)} · {formatTime12(task.dueTime)}
                           </span>
-                          <span className={`font-bold ${dt.getTime() < Date.now() ? 'text-rose-400' : 'text-indigo-400'}`}>
+                          <span className="font-bold text-[#2563EB] dark:text-[#60A5FA]">
                             {formatRelativeCountdown(dt.getTime())}
                           </span>
                         </div>
@@ -1389,16 +1427,16 @@ export default function App() {
               </div>
 
               {/* Voice Cheat Sheet */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 p-4">
-                <div className="font-display text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">
+              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] p-4">
+                <div className="font-display text-xs font-bold uppercase tracking-wider text-zinc-500 mb-2.5">
                   Voice Commands
                 </div>
-                <ul className="space-y-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                <ul className="space-y-1.5 text-[11px] text-zinc-600 dark:text-zinc-400">
                   <li>• “Over task 2” → marks #2 done</li>
                   <li>• “Continue task 2” → reopens #2</li>
                   <li>• “Amazon task 1 over” → by category</li>
                   <li>• “Important ...” → pins to top</li>
-                  <li>• “... 3 jan 2027 17:00” → auto alarm</li>
+                  <li>• “... 9:30 pm” → -15m + alarm</li>
                   <li>• “Category gym ...” → creates folder</li>
                 </ul>
               </div>
@@ -1408,7 +1446,7 @@ export default function App() {
       </main>
 
       {/* ======== MOBILE FLOATING MIC & BOTTOM NAV ======== */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#0D1322]/95 glass-panel pb-safe">
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-zinc-200 dark:border-zinc-900 bg-white/95 dark:bg-black/95 glass-panel pb-safe">
         <div className="relative flex items-center justify-around h-16 px-2">
           <button
             type="button"
@@ -1416,7 +1454,7 @@ export default function App() {
               setView('today');
               setSelectedCategoryId(null);
             }}
-            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold ${view === 'today' ? 'text-indigo-500' : 'text-slate-400'}`}
+            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold ${view === 'today' ? 'text-[#FF5F00]' : 'text-zinc-500'}`}
           >
             <CalendarDays className="w-5 h-5" />
             Today
@@ -1425,13 +1463,12 @@ export default function App() {
           <button
             type="button"
             onClick={() => setView('categories')}
-            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold ${view === 'categories' ? 'text-indigo-500' : 'text-slate-400'}`}
+            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold ${view === 'categories' ? 'text-[#FF5F00]' : 'text-zinc-500'}`}
           >
             <FolderKanban className="w-5 h-5" />
             Categories
           </button>
 
-          {/* Elevated Center Mic FAB */}
           <button
             type="button"
             onClick={() => {
@@ -1439,7 +1476,7 @@ export default function App() {
               setIsVoiceOpen(true);
             }}
             aria-label="Speak task"
-            className="-mt-7 flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-white shadow-xl shadow-indigo-500/40 ring-4 ring-white dark:ring-[#0D1322] active:scale-95 transition"
+            className="-mt-7 flex h-16 w-16 items-center justify-center rounded-full bg-[#FF5F00] text-white shadow-lg shadow-black/40 ring-4 ring-white dark:ring-black active:scale-95 transition"
           >
             <Mic className="w-7 h-7" />
           </button>
@@ -1447,12 +1484,12 @@ export default function App() {
           <button
             type="button"
             onClick={() => setView('reminders')}
-            className={`relative flex flex-col items-center gap-0.5 text-[10px] font-semibold ${view === 'reminders' ? 'text-rose-500' : 'text-slate-400'}`}
+            className={`relative flex flex-col items-center gap-0.5 text-[10px] font-semibold ${view === 'reminders' ? 'text-[#2563EB] dark:text-[#60A5FA]' : 'text-zinc-500'}`}
           >
             <Bell className="w-5 h-5" />
             Alarms
             {reminderCount > 0 && (
-              <span className="absolute -top-1 right-1 h-4 min-w-[16px] rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center px-1">
+              <span className="absolute -top-1 right-1 h-4 min-w-[16px] rounded-full bg-[#FF5F00] text-white text-[9px] font-bold flex items-center justify-center px-1">
                 {reminderCount}
               </span>
             )}
@@ -1464,7 +1501,7 @@ export default function App() {
               setEditingTask(null);
               setIsTaskModalOpen(true);
             }}
-            className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-slate-400"
+            className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-zinc-500"
           >
             <Plus className="w-5 h-5" />
             Add
@@ -1515,12 +1552,12 @@ export default function App() {
             className={[
               'pointer-events-auto flex items-center gap-3 rounded-2xl border px-4 py-3 text-xs font-semibold shadow-xl glass-panel animate-fade-up',
               t.type === 'success'
-                ? 'border-emerald-500/40 bg-slate-900/95 text-emerald-200'
+                ? 'border-emerald-500/40 bg-zinc-950 text-emerald-300'
                 : t.type === 'error'
-                  ? 'border-rose-500/40 bg-slate-900/95 text-rose-200'
+                  ? 'border-zinc-700 bg-zinc-950 text-white'
                   : t.type === 'warning'
-                    ? 'border-amber-500/40 bg-slate-900/95 text-amber-200'
-                    : 'border-indigo-500/40 bg-slate-900/95 text-indigo-100',
+                    ? 'border-[#FF5F00]/50 bg-zinc-950 text-[#FFB380]'
+                    : 'border-zinc-700 bg-zinc-950 text-zinc-100',
             ].join(' ')}
           >
             <span className="flex-1">{t.text}</span>

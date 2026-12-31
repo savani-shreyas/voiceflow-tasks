@@ -27,24 +27,24 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   onDelete,
 }) => {
   const overdue = isOverdueTask(task.dueDate, task.dueTime, task.isCompleted);
-  const catColor = category?.color || '#6366F1';
+  const catColor = category?.color || '#FF5F00';
 
   return (
     <div
       className={[
         'group relative flex items-start gap-3 sm:gap-3.5 rounded-2xl border p-3.5 sm:p-4 transition-all duration-200 animate-fade-up',
         task.isCompleted
-          ? 'border-slate-200/70 dark:border-slate-800/60 bg-slate-50/70 dark:bg-slate-900/35 opacity-70 hover:opacity-95'
+          ? 'border-zinc-200/80 dark:border-zinc-900 bg-zinc-50 dark:bg-[#060606] opacity-60 hover:opacity-90'
           : task.isImportant
-            ? 'border-amber-400/40 dark:border-amber-500/35 bg-gradient-to-r from-amber-500/[0.08] via-white dark:via-slate-900/90 to-white dark:to-slate-900/80 shadow-sm shadow-amber-500/10 hover:border-amber-400/70'
-            : 'border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/75 hover:border-indigo-400/50 dark:hover:border-indigo-500/40 hover:shadow-md hover:shadow-indigo-500/5',
-        isHighlighted ? 'animate-highlight-flash ring-2 ring-emerald-500/70' : '',
+            ? 'border-[#FF5F00]/40 bg-white dark:bg-[#0D0D0D] hover:border-[#FF5F00]/75'
+            : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] hover:border-zinc-400 dark:hover:border-zinc-600',
+        isHighlighted ? 'animate-highlight-flash ring-2 ring-[#FF5F00]/70' : '',
       ].join(' ')}
     >
-      {/* Left amber priority bar */}
+      {/* Left accent stripe for Important */}
       {task.isImportant && !task.isCompleted && (
         <span
-          className="absolute left-0 top-3 bottom-3 w-1 rounded-r-full bg-gradient-to-b from-amber-400 to-orange-500"
+          className="absolute left-0 top-3.5 bottom-3.5 w-1 rounded-r-full bg-[#FF5F00]"
           aria-hidden
         />
       )}
@@ -57,10 +57,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         className={[
           'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 transition-all duration-200 cursor-pointer',
           task.isCompleted
-            ? 'border-emerald-500 bg-emerald-500 text-white animate-check-pop shadow-sm shadow-emerald-500/30'
+            ? 'border-emerald-500 bg-emerald-500 text-white animate-check-pop'
             : task.isImportant
-              ? 'border-amber-400/80 hover:border-amber-400 hover:bg-amber-500/15'
-              : 'border-slate-300 dark:border-slate-600 hover:border-indigo-500 hover:bg-indigo-500/10',
+              ? 'border-[#FF5F00] hover:bg-[#FF5F00]/15'
+              : 'border-zinc-300 dark:border-zinc-600 hover:border-[#FF5F00] hover:bg-[#FF5F00]/10',
         ].join(' ')}
       >
         {task.isCompleted && <Check className="w-3.5 h-3.5 stroke-[3]" />}
@@ -69,15 +69,15 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       {/* Content */}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 mb-1">
-          {/* Stable Task Number Badge */}
+          {/* Task Number Badge */}
           <span
             className={[
               'inline-flex items-center justify-center rounded-md px-1.5 py-0.5 text-[11px] font-bold tracking-tight tabular-nums',
               task.isCompleted
-                ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-500'
+                ? 'bg-zinc-200 dark:bg-zinc-900 text-zinc-500'
                 : task.isImportant
-                  ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30'
-                  : 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20',
+                  ? 'bg-[#FF5F00]/15 text-[#FF5F00] border border-[#FF5F00]/30'
+                  : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800',
             ].join(' ')}
             title={`Voice command: "Over task ${displayNumber}"`}
           >
@@ -86,7 +86,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
           {/* Important Pill */}
           {task.isImportant && !task.isCompleted && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-300">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#FF5F00]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#FF5F00]">
               <Star className="w-2.5 h-2.5 fill-current" />
               Important
             </span>
@@ -96,7 +96,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           <span
             className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold"
             style={{
-              backgroundColor: `${catColor}1F`,
+              backgroundColor: `${catColor}18`,
               color: catColor,
               border: `1px solid ${catColor}38`,
             }}
@@ -105,7 +105,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             {task.categoryName}
           </span>
 
-          {/* Done badge */}
           {task.isCompleted && (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
               Over
@@ -119,8 +118,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           className={[
             'text-[15px] sm:text-[15.5px] font-medium leading-snug cursor-pointer break-words',
             task.isCompleted
-              ? 'line-through text-slate-400 dark:text-slate-500'
-              : 'text-slate-900 dark:text-slate-100',
+              ? 'line-through text-zinc-400 dark:text-zinc-600'
+              : 'text-zinc-950 dark:text-white',
           ].join(' ')}
         >
           {task.title}
@@ -129,14 +128,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         {/* Meta row: Date, Time & Alarm */}
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
           {(showDateBadge || task.dueDate) && (
-            <span
-              className={[
-                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium',
-                overdue && !task.isCompleted
-                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
-                  : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300',
-              ].join(' ')}
-            >
+            <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border border-zinc-200/70 dark:border-zinc-800">
               <Calendar className="w-3 h-3" />
               {formatReadableDate(task.dueDate)}
             </span>
@@ -145,12 +137,12 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           {task.dueTime && (
             <span
               className={[
-                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold tabular-nums',
+                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold tabular-nums border',
                 task.isCompleted
-                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                  ? 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-400'
                   : overdue
-                    ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300 ring-1 ring-rose-500/30'
-                    : 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25',
+                    ? 'bg-zinc-950 dark:bg-white text-white dark:text-black border-transparent'
+                    : 'bg-[#0047AB]/10 dark:bg-[#2563EB]/15 border-[#0047AB]/25 dark:border-[#2563EB]/30 text-[#0047AB] dark:text-[#93C5FD]',
               ].join(' ')}
             >
               <Clock className="w-3 h-3" />
@@ -162,21 +154,19 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           {task.isReminder && (
             <span
               className={[
-                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold',
+                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold border',
                 task.isCompleted
-                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-400'
-                  : overdue
-                    ? 'bg-rose-500 text-white animate-pulse'
-                    : 'bg-rose-500/12 text-rose-600 dark:text-rose-300 border border-rose-500/20',
+                  ? 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-400'
+                  : 'bg-[#FF5F00]/10 border-[#FF5F00]/30 text-[#FF5F00]',
               ].join(' ')}
             >
               <Bell className="w-3 h-3" />
-              {overdue && !task.isCompleted ? 'Overdue Alarm' : 'Alarm On'}
+              {overdue && !task.isCompleted ? 'Past Due' : 'Alarm · -15m'}
             </span>
           )}
 
           {task.sourceLanguage && task.sourceLanguage !== 'manual' && (
-            <span className="text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-semibold">
+            <span className="text-[10px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500 font-semibold">
               {task.sourceLanguage}
             </span>
           )}
@@ -184,7 +174,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       </div>
 
       {/* Right actions */}
-      <div className="flex items-center gap-1 shrink-0 opacity-90 sm:opacity-60 sm:group-hover:opacity-100 transition-opacity">
+      <div className="flex items-center gap-1 shrink-0 opacity-90 sm:opacity-50 sm:group-hover:opacity-100 transition-opacity">
         <button
           type="button"
           onClick={() => onToggleImportant(task)}
@@ -192,8 +182,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           className={[
             'p-1.5 rounded-lg transition-colors cursor-pointer',
             task.isImportant
-              ? 'text-amber-500 hover:bg-amber-500/15'
-              : 'text-slate-400 hover:text-amber-500 hover:bg-slate-100 dark:hover:bg-slate-800',
+              ? 'text-[#FF5F00] hover:bg-[#FF5F00]/15'
+              : 'text-zinc-400 hover:text-[#FF5F00] hover:bg-zinc-100 dark:hover:bg-zinc-900',
           ].join(' ')}
         >
           <Star className={`w-4 h-4 ${task.isImportant ? 'fill-current' : ''}`} />
@@ -202,7 +192,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           type="button"
           onClick={() => onEdit(task)}
           title="Edit task"
-          className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer"
         >
           <Edit3 className="w-4 h-4" />
         </button>
@@ -210,7 +200,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           type="button"
           onClick={() => onDelete(task)}
           title="Delete task"
-          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer"
         >
           <Trash2 className="w-4 h-4" />
         </button>

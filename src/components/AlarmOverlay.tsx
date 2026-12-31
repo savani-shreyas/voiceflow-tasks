@@ -1,5 +1,5 @@
 import React from 'react';
-import { BellRing, CheckCircle2, Clock, Star, VolumeX } from 'lucide-react';
+import { Bell, BellRing, Check, Clock, Star, VolumeX } from 'lucide-react';
 import { RingingAlarm } from '../types';
 import { formatReadableDate, formatTime12 } from '../lib/dates';
 
@@ -18,71 +18,126 @@ export const AlarmOverlay: React.FC<AlarmOverlayProps> = ({
 }) => {
   if (!alarm) return null;
 
+  const isAdvance = alarm.kind === 'advance';
+  const minsBefore = alarm.minutesBefore || 15;
+
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/90 glass-panel animate-fade-up">
-      <div className="relative w-full max-w-md rounded-3xl border border-rose-500/40 bg-gradient-to-b from-slate-900 via-slate-900 to-rose-950/50 p-7 text-center animate-alarm-glow">
-        <div className="mx-auto mb-5 flex h-24 w-24 items-center justify-center rounded-full bg-rose-500/20 border-2 border-rose-400/50 text-rose-400">
-          <BellRing className="w-12 h-12 animate-alarm-shake" />
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 glass-panel animate-fade-up">
+      <div className="relative w-full max-w-md rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] p-7 text-center shadow-2xl shadow-black/50">
+        {/* Top Brand Line */}
+        <div
+          className={`absolute top-0 left-8 right-8 h-1 rounded-b-full ${
+            isAdvance ? 'bg-[#0047AB] dark:bg-[#2563EB]' : 'bg-[#FF5F00]'
+          }`}
+        />
+
+        {/* Icon Badge — clean, zero red glow */}
+        <div
+          className={`mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-2xl border ${
+            isAdvance
+              ? 'bg-[#0047AB]/10 dark:bg-[#2563EB]/15 border-[#0047AB]/25 dark:border-[#2563EB]/35 text-[#0047AB] dark:text-[#60A5FA]'
+              : 'bg-[#FF5F00]/10 dark:bg-[#FF5F00]/15 border-[#FF5F00]/30 text-[#FF5F00]'
+          }`}
+        >
+          {isAdvance ? (
+            <Bell className="w-10 h-10" />
+          ) : (
+            <BellRing className="w-10 h-10 animate-alarm-shake" />
+          )}
         </div>
 
-        <div className="inline-flex items-center gap-2 rounded-full bg-rose-500/20 border border-rose-500/30 px-3 py-1 text-xs font-bold uppercase tracking-widest text-rose-300 mb-3">
-          <span>Alarm Ringing</span>
-          <span>·</span>
+        {/* Status Pill */}
+        <div
+          className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-widest mb-3 border ${
+            isAdvance
+              ? 'bg-[#0047AB]/10 dark:bg-[#2563EB]/15 border-[#0047AB]/25 dark:border-[#2563EB]/30 text-[#0047AB] dark:text-[#93C5FD]'
+              : 'bg-[#FF5F00]/12 border-[#FF5F00]/30 text-[#FF5F00]'
+          }`}
+        >
+          <span>{isAdvance ? `Upcoming in ${minsBefore} min` : 'Alarm Now'}</span>
+          <span className="opacity-40">·</span>
           <span>#{alarm.taskNumber}</span>
-          {alarm.isImportant && <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />}
+          {alarm.isImportant && <Star className="w-3 h-3 fill-[#FF5F00] text-[#FF5F00]" />}
         </div>
 
-        <h2 className="font-display text-2xl font-bold text-white leading-tight mb-2">
+        {/* Title */}
+        <h2 className="font-display text-2xl font-bold text-zinc-950 dark:text-white leading-tight mb-2">
           {alarm.title}
         </h2>
 
-        <p className="text-sm text-slate-300 mb-6 flex items-center justify-center gap-2">
-          <span className="px-2 py-0.5 rounded-full bg-white/10 text-xs font-medium">{alarm.categoryName}</span>
-          <span>·</span>
-          <span className="tabular-nums">
+        {/* Meta */}
+        <p className="text-sm text-zinc-500 dark:text-zinc-400 mb-6 flex flex-wrap items-center justify-center gap-2">
+          <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+            {alarm.categoryName}
+          </span>
+          <span className="tabular-nums font-medium">
             {formatReadableDate(alarm.dueDate)} {alarm.dueTime ? `at ${formatTime12(alarm.dueTime)}` : ''}
           </span>
         </p>
 
-        {/* Primary Complete Button */}
-        <button
-          type="button"
-          onClick={() => onComplete(alarm.taskId)}
-          className="w-full mb-3 flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 py-3.5 text-base font-bold text-white shadow-lg shadow-emerald-500/25 hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
-        >
-          <CheckCircle2 className="w-5 h-5" />
-          Mark Task Over
-        </button>
-
-        {/* Snooze Row */}
-        <div className="mb-4">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2 flex items-center justify-center gap-1">
-            <Clock className="w-3 h-3" />
-            Snooze Alarm
+        {/* Primary Actions */}
+        {isAdvance ? (
+          <div className="space-y-2.5 mb-4">
+            <button
+              type="button"
+              onClick={() => onDismiss(alarm.taskId)}
+              className="w-full flex items-center justify-center gap-2 rounded-2xl bg-zinc-950 dark:bg-white py-3.5 text-sm font-bold text-white dark:text-black hover:opacity-90 active:scale-[0.99] transition cursor-pointer"
+            >
+              <Check className="w-4 h-4 stroke-[3]" />
+              Got It (Keep Alarm for {formatTime12(alarm.dueTime)})
+            </button>
+            <button
+              type="button"
+              onClick={() => onComplete(alarm.taskId)}
+              className="w-full rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 py-3 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-600 dark:hover:text-emerald-400 transition cursor-pointer"
+            >
+              Already Done — Mark Task Over
+            </button>
           </div>
-          <div className="grid grid-cols-4 gap-2">
-            {[5, 10, 30, 60].map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => onSnooze(alarm.taskId, m)}
-                className="rounded-xl border border-slate-700 bg-slate-800/80 py-2 text-xs font-semibold text-slate-200 hover:bg-indigo-600/30 hover:border-indigo-400/50 transition cursor-pointer"
-              >
-                {m === 60 ? '1h' : `${m}m`}
-              </button>
-            ))}
-          </div>
-        </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onComplete(alarm.taskId)}
+            className="w-full mb-4 flex items-center justify-center gap-2 rounded-2xl bg-[#FF5F00] py-3.5 text-sm font-bold text-white hover:bg-[#e85600] active:scale-[0.99] transition cursor-pointer"
+          >
+            <Check className="w-4 h-4 stroke-[3]" />
+            Mark Task Over
+          </button>
+        )}
 
-        {/* Dismiss */}
-        <button
-          type="button"
-          onClick={() => onDismiss(alarm.taskId)}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer"
-        >
-          <VolumeX className="w-3.5 h-3.5" />
-          Stop Sound & Keep Pending
-        </button>
+        {/* Snooze Row (for main alarm) */}
+        {!isAdvance && (
+          <div className="mb-4">
+            <div className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 mb-2 flex items-center justify-center gap-1">
+              <Clock className="w-3 h-3" />
+              Snooze
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {[5, 10, 30, 60].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => onSnooze(alarm.taskId, m)}
+                  className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-[#FF5F00] hover:text-[#FF5F00] transition cursor-pointer"
+                >
+                  {m === 60 ? '1h' : `${m}m`}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Stop / Dismiss */}
+        {!isAdvance && (
+          <button
+            type="button"
+            onClick={() => onDismiss(alarm.taskId)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white transition cursor-pointer"
+          >
+            <VolumeX className="w-3.5 h-3.5" />
+            Stop Sound & Keep Pending
+          </button>
+        )}
       </div>
     </div>
   );

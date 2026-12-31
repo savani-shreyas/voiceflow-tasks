@@ -159,6 +159,8 @@ export function getDefaultSettings(): AppSettings {
     alarmTone: 'urgent',
     alarmVolume: 0.45,
     defaultSnoozeMinutes: 5,
+    advanceReminderEnabled: true,
+    advanceReminderMinutes: 15,
     desktopAutoStartEnabled: false,
     desktopAutoStartDelaySec: 60,
     supabaseUrl: import.meta.env.VITE_SUPABASE_URL || '',

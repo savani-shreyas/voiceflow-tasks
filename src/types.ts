@@ -73,6 +73,8 @@ export interface AppSettings {
   alarmTone: 'chime' | 'urgent' | 'bell' | 'pulse';
   alarmVolume: number; // 0..1
   defaultSnoozeMinutes: number;
+  advanceReminderEnabled: boolean;
+  advanceReminderMinutes: number;
   desktopAutoStartEnabled: boolean;
   desktopAutoStartDelaySec: number;
   // Cloud sync (Supabase)
@@ -119,4 +121,6 @@ export interface RingingAlarm {
   dueTime: string | null;
   isImportant: boolean;
   triggeredAt: string;
+  kind?: 'advance' | 'main';
+  minutesBefore?: number;
 }

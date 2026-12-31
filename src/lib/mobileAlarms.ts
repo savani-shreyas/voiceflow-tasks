@@ -3,7 +3,8 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { Task } from '../types';
 import { getTaskTriggerDate } from './dates';
 
-const ALARM_CHANNEL_ID = 'voiceflow_alarms_v1';
+const ALARM_CHANNEL_ID = 'astrix_alarms_v1';
+const ADVANCE_CHANNEL_ID = 'astrix_advance_reminders_v1';
 
 function hashStringToInt(str: string): number {
   let hash = 0;
@@ -21,13 +22,24 @@ export async function initializeMobileAlarms(): Promise<boolean> {
 
     await LocalNotifications.createChannel({
       id: ALARM_CHANNEL_ID,
-      name: 'Task Alarms & Reminders',
-      description: 'Exact-time high-priority task alarms that wake the screen like an alarm clock.',
-      importance: 5, // MAX
-      visibility: 1, // PUBLIC
+      name: 'Task Alarms',
+      description: 'Exact-time high-priority task alarms.',
+      importance: 5,
+      visibility: 1,
       vibration: true,
       lights: true,
-      lightColor: '#F43F5E',
+      lightColor: '#FF5F00',
+    });
+
+    await LocalNotifications.createChannel({
+      id: ADVANCE_CHANNEL_ID,
+      name: '15-Minute Advance Reminders',
+      description: 'Gentle advance notice before a scheduled task alarm.',
+      importance: 4,
+      visibility: 1,
+      vibration: true,
+      lights: true,
+      lightColor: '#0047AB',
     });
     return true;
   } catch {
@@ -35,12 +47,13 @@ export async function initializeMobileAlarms(): Promise<boolean> {
   }
 }
 
-export async function scheduleMobileAlarm(task: Task): Promise<void> {
+export async function scheduleMobileAlarm(task: Task, advanceMinutes = 15): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
-  const notifId = hashStringToInt(task.id);
+  const mainId = hashStringToInt(task.id);
+  const advId = hashStringToInt(`${task.id}_adv`);
 
   try {
-    await LocalNotifications.cancel({ notifications: [{ id: notifId }] });
+    await LocalNotifications.cancel({ notifications: [{ id: mainId }, { id: advId }] });
     if (task.isCompleted || task.isDeleted || !task.isReminder) return;
 
     let triggerAt: Date | null = null;
@@ -49,26 +62,40 @@ export async function scheduleMobileAlarm(task: Task): Promise<void> {
     } else if (task.dueTime) {
       triggerAt = getTaskTriggerDate(task.dueDate, task.dueTime);
     }
-    if (!triggerAt || triggerAt.getTime() <= Date.now() + 2000) return;
+    if (!triggerAt) return;
 
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: notifId,
-          title: `${task.isImportant ? '★ IMPORTANT · ' : ''}Alarm #${task.taskNumber} (${task.categoryName})`,
+    const notifications = [];
+
+    // 1) 15-minute advance reminder (only for main scheduled times, not snoozes)
+    if (!task.snoozedUntil && advanceMinutes > 0) {
+      const advAt = new Date(triggerAt.getTime() - advanceMinutes * 60000);
+      if (advAt.getTime() > Date.now() + 2000) {
+        notifications.push({
+          id: advId,
+          title: `In ${advanceMinutes} min · #${task.taskNumber} (${task.categoryName})`,
           body: task.title,
-          channelId: ALARM_CHANNEL_ID,
-          schedule: {
-            at: triggerAt,
-            allowWhileIdle: true,
-          },
-          extra: {
-            taskId: task.id,
-            taskNumber: task.taskNumber,
-          },
-        },
-      ],
-    });
+          channelId: ADVANCE_CHANNEL_ID,
+          schedule: { at: advAt, allowWhileIdle: true },
+          extra: { taskId: task.id, taskNumber: task.taskNumber, kind: 'advance' },
+        });
+      }
+    }
+
+    // 2) Exact main alarm
+    if (triggerAt.getTime() > Date.now() + 2000) {
+      notifications.push({
+        id: mainId,
+        title: `${task.isImportant ? '★ IMPORTANT · ' : ''}Alarm #${task.taskNumber} (${task.categoryName})`,
+        body: task.title,
+        channelId: ALARM_CHANNEL_ID,
+        schedule: { at: triggerAt, allowWhileIdle: true },
+        extra: { taskId: task.id, taskNumber: task.taskNumber, kind: 'main' },
+      });
+    }
+
+    if (notifications.length > 0) {
+      await LocalNotifications.schedule({ notifications });
+    }
   } catch {
     // ignore on unsupported environments
   }
@@ -77,17 +104,19 @@ export async function scheduleMobileAlarm(task: Task): Promise<void> {
 export async function cancelMobileAlarm(taskId: string): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
-    await LocalNotifications.cancel({ notifications: [{ id: hashStringToInt(taskId) }] });
+    await LocalNotifications.cancel({
+      notifications: [{ id: hashStringToInt(taskId) }, { id: hashStringToInt(`${taskId}_adv`) }],
+    });
   } catch {
     // ignore
   }
 }
 
-export async function syncAllMobileAlarms(tasks: Task[]): Promise<void> {
+export async function syncAllMobileAlarms(tasks: Task[], advanceMinutes = 15): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   for (const task of tasks) {
     if (task.isReminder && !task.isCompleted && !task.isDeleted) {
-      await scheduleMobileAlarm(task);
+      await scheduleMobileAlarm(task, advanceMinutes);
     }
   }
 }

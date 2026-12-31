@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.voiceflow.tasks',
-  appName: 'VoiceFlow Tasks',
+  appId: 'com.astrix.todolist',
+  appName: 'Astrix To Do List',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

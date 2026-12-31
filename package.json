@@ -20,8 +20,8 @@
     "cap:android": "npx cap add android && npx cap sync android"
   },
   "build": {
-    "appId": "com.voiceflow.tasks",
-    "productName": "VoiceFlow Tasks",
+    "appId": "com.astrix.todolist",
+    "productName": "Astrix To Do List",
     "electronVersion": "35.7.5",
     "directories": {
       "output": "release",
