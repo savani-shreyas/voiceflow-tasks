@@ -152,6 +152,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               placeholder="https://xxxx.supabase.co"
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none font-mono"
             />
+            {settings.supabaseUrl.trim() && !settings.supabaseUrl.includes('supabase.') && (
+              <p className="mt-1 text-[10px] font-medium text-amber-400">
+                Warning: This does not look like a Supabase URL (should be https://xxxx.supabase.co).
+              </p>
+            )}
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">

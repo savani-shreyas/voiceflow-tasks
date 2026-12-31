@@ -326,7 +326,16 @@ export default function App() {
         }
 
         if (!triggerMs || firedAlarmKeysRef.current.has(triggerKey)) continue;
-        // Fire if due within the last 24 hours and not already fired
+        // Never fire an alarm immediately for a time that had already passed when the task was created/updated!
+        const scheduledAtMs = task.snoozedUntil
+          ? new Date(task.updatedAt).getTime()
+          : new Date(task.createdAt).getTime();
+        const wasAlreadyPastWhenSaved = !Number.isNaN(scheduledAtMs) && triggerMs < scheduledAtMs - 60000;
+        if (wasAlreadyPastWhenSaved) {
+          firedAlarmKeysRef.current.add(triggerKey);
+          continue;
+        }
+        // Fire only when the actual scheduled time arrives (within the last 24h) and not already fired
         if (now >= triggerMs && now - triggerMs < 24 * 60 * 60 * 1000 && task.alarmFiredAt !== triggerKey) {
           firedAlarmKeysRef.current.add(triggerKey);
           const alarmPayload: RingingAlarm = {
@@ -509,8 +518,14 @@ export default function App() {
         Notification.requestPermission().catch(() => undefined);
       }
 
-      const alarmMsg = isReminder && task.dueTime ? ` · Alarm ${formatReadableDate(task.dueDate)} ${formatTime12(task.dueTime)}` : '';
-      showToast(`Saved #${task.taskNumber} in ${cat.name}${alarmMsg}`, 'success');
+      const triggerDt = isReminder && task.dueTime ? getTaskTriggerDate(task.dueDate, task.dueTime) : null;
+      const alreadyPast = triggerDt ? triggerDt.getTime() < Date.now() - 60000 : false;
+      const alarmMsg = isReminder && task.dueTime
+        ? alreadyPast
+          ? ` · Note: ${formatTime12(task.dueTime)} already passed today (alarm skipped)`
+          : ` · Alarm set for ${formatReadableDate(task.dueDate)} at ${formatTime12(task.dueTime)}`
+        : '';
+      showToast(`Saved #${task.taskNumber} in ${cat.name}${alarmMsg}`, alreadyPast ? 'warning' : 'success');
       if (settings.speakConfirmations && data.sourceLanguage && data.sourceLanguage !== 'manual') {
         soundEngine.speak(`Task saved in ${cat.name}${isReminder ? ' with reminder' : ''}`, settings.voiceLanguage);
       }

@@ -314,56 +314,98 @@ function extractDate(text: string): { dateKey: string | null; matched: string } 
   return { dateKey: null, matched: '' };
 }
 
-function extractTime(text: string): { time24: string | null; matched: string } {
+function extractTime(text: string, targetDateKey?: string | null): { time24: string | null; matched: string; hadExplicitMeridiem: boolean } {
   const lower = normalizeDigits(text.toLowerCase());
+  const today = todayKey();
+  const isToday = !targetDateKey || targetDateKey === today;
+  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
 
   // Check period modifiers anywhere near time
-  const isEvening = /\b(evening|night|tonight|afternoon|pm|p\.m\.|shaam|sham|raat|dopahar)\b/i.test(lower)
+  const isEvening = /\b(evening|night|tonight|afternoon|pm|p\.m|shaam|sham|raat|dopahar)\b/i.test(lower)
     || ['शाम', 'रात', 'दोपहर', 'સાંજે', 'રાત્રે', 'બપોરે', 'மாலை', 'இரவு', '下午', '晚上', 'مساء'].some((k) => lower.includes(k));
-  const isMorning = /\b(morning|am|a\.m\.|subah|savere)\b/i.test(lower)
+  const isMorning = /\b(morning|am|a\.m|subah|savere)\b/i.test(lower)
     || ['सुबह', 'सकाळी', 'સવારે', 'காலை', '上午', '早上', 'صباحا'].some((k) => lower.includes(k));
 
-  // 1) HH:MM with optional am/pm: "17:00", "5:30 pm", "09:15am"
-  let m = lower.match(/\b(?:at\s+|save\s+at\s+|time\s+|on\s+|बजे\s*)?([01]?\d|2[0-3]):([0-5]\d)\s*(am|pm|a\.m\.|p\.m\.)?\b/i);
+  const finalizeHour = (hh: number, mm: number, mer: string): { h: number; m: number; explicitMer: boolean } => {
+    const cleanMer = mer.replace(/\./g, '').toLowerCase();
+    if (cleanMer.startsWith('p')) {
+      return { h: hh < 12 ? hh + 12 : hh, m: mm, explicitMer: true };
+    }
+    if (cleanMer.startsWith('a')) {
+      return { h: hh === 12 ? 0 : hh, m: mm, explicitMer: true };
+    }
+    if (hh >= 1 && hh <= 11 && isEvening && !isMorning) {
+      return { h: hh + 12, m: mm, explicitMer: true };
+    }
+    if (hh >= 1 && hh <= 11 && !isMorning && isToday) {
+      // Ambiguous 12h time for today (e.g., "meet friend at 9:30" spoken at 21:23):
+      // if AM slot already passed and PM slot is still upcoming today, pick PM!
+      const amMin = hh * 60 + mm;
+      const pmMin = (hh + 12) * 60 + mm;
+      if (amMin < nowMinutes && pmMin >= nowMinutes) {
+        return { h: hh + 12, m: mm, explicitMer: false };
+      }
+    }
+    return { h: hh, m: mm, explicitMer: false };
+  };
+
+  // 1) HH:MM or HH.MM with optional am/pm/a.m./p.m. (NO trailing \b so "9:30 p.m." works!)
+  let m = lower.match(/(?<![\d:])(?:(?:at|save\s+at|time|on|बजे)\s+)?([01]?\d|2[0-3]):([0-5]\d)\s*(a\.?\s*m\.?|p\.?\s*m\.?)?(?![a-z\d])/i);
   if (m) {
-    let hh = parseInt(m[1], 10);
-    const mm = parseInt(m[2], 10);
-    const mer = (m[3] || '').toLowerCase();
-    if (mer.startsWith('p') && hh < 12) hh += 12;
-    else if (mer.startsWith('a') && hh === 12) hh = 0;
-    else if (!mer && hh >= 1 && hh <= 7 && isEvening) hh += 12;
-    return { time24: `${pad2(hh)}:${pad2(mm)}`, matched: m[0] };
+    const rawH = parseInt(m[1], 10);
+    const rawM = parseInt(m[2], 10);
+    const { h, m: mm, explicitMer } = finalizeHour(rawH, rawM, m[3] || '');
+    return { time24: `${pad2(h)}:${pad2(mm)}`, matched: m[0], hadExplicitMeridiem: explicitMer };
   }
 
-  // 2) "5 pm", "11 am", "5.30 pm"
-  m = lower.match(/\b(?:at\s+)?([1-9]|1[0-2])(?:[.:]([0-5]\d))?\s*(am|pm|a\.m\.|p\.m\.)\b/i);
+  // 2) Space-separated time: "at 21 30", "9 30 pm", "9 30 p.m."
+  m = lower.match(/(?<![\d:])(?:(?:at|save\s+at|time|on)\s+)([01]?\d|2[0-3])\s+([0-5]\d)(?:\s*(a\.?\s*m\.?|p\.?\s*m\.?))?(?![a-z\d])/i)
+    || lower.match(/(?<![\d:])([1-9]|1[0-2])\s+([0-5]\d)\s*(a\.?\s*m\.?|p\.?\s*m\.?)(?![a-z\d])/i);
   if (m) {
-    let hh = parseInt(m[1], 10);
-    const mm = m[2] ? parseInt(m[2], 10) : 0;
-    const isPm = m[3].toLowerCase().startsWith('p');
-    if (isPm && hh < 12) hh += 12;
-    if (!isPm && hh === 12) hh = 0;
-    return { time24: `${pad2(hh)}:${pad2(mm)}`, matched: m[0] };
+    const rawH = parseInt(m[1], 10);
+    const rawM = parseInt(m[2], 10);
+    const { h, m: mm, explicitMer } = finalizeHour(rawH, rawM, m[3] || '');
+    return { time24: `${pad2(h)}:${pad2(mm)}`, matched: m[0], hadExplicitMeridiem: explicitMer };
   }
 
-  // 3) Hindi/Gujarati/English "5 baje", "5 बजे", "5 વાગ્યે", "5 वाजता", "5 மணிக்கு"
+  // 3) Compact 3/4-digit time with am/pm: "930 pm", "1130 am", "930p.m."
+  m = lower.match(/(?<![\d:])([1-9]|1[0-2])([0-5]\d)\s*(a\.?\s*m\.?|p\.?\s*m\.?)(?![a-z\d])/i);
+  if (m) {
+    const rawH = parseInt(m[1], 10);
+    const rawM = parseInt(m[2], 10);
+    const { h, m: mm, explicitMer } = finalizeHour(rawH, rawM, m[3] || '');
+    return { time24: `${pad2(h)}:${pad2(mm)}`, matched: m[0], hadExplicitMeridiem: explicitMer };
+  }
+
+  // 4) "5 pm", "11 am", "5.30 pm", "9.30 p.m."
+  m = lower.match(/(?<![\d:])(?:at\s+)?([1-9]|1[0-2])(?:[.:]([0-5]\d))?\s*(a\.?\s*m\.?|p\.?\s*m\.?)(?![a-z\d])/i);
+  if (m) {
+    const rawH = parseInt(m[1], 10);
+    const rawM = m[2] ? parseInt(m[2], 10) : 0;
+    const { h, m: mm, explicitMer } = finalizeHour(rawH, rawM, m[3] || '');
+    return { time24: `${pad2(h)}:${pad2(mm)}`, matched: m[0], hadExplicitMeridiem: explicitMer };
+  }
+
+  // 5) Hindi/Gujarati/English "5 baje", "5 बजे", "5 વાગ્યે", "5 वाजता", "5 மணிக்கு"
   m = lower.match(/(\d{1,2})(?::([0-5]\d))?\s*(?:baje|o'clock|oclock|बजे|वाजता|વાગ્યે|மணிக்கு|घंटे|گھنٹے)/i);
   if (m) {
-    let hh = parseInt(m[1], 10);
-    const mm = m[2] ? parseInt(m[2], 10) : 0;
-    if (hh >= 1 && hh <= 11 && isEvening && !isMorning) hh += 12;
-    if (hh >= 0 && hh <= 23) return { time24: `${pad2(hh)}:${pad2(mm)}`, matched: m[0] };
+    const rawH = parseInt(m[1], 10);
+    const rawM = m[2] ? parseInt(m[2], 10) : 0;
+    if (rawH >= 0 && rawH <= 23) {
+      const { h, m: mm, explicitMer } = finalizeHour(rawH, rawM, '');
+      return { time24: `${pad2(h)}:${pad2(mm)}`, matched: m[0], hadExplicitMeridiem: explicitMer };
+    }
   }
 
-  // 4) "at 17" / "save at 9" / "jam 10" / "saat 17"
+  // 6) "at 17" / "save at 9" / "jam 10" / "saat 17"
   m = lower.match(/\b(?:at|save at|jam|saat|las|à)\s+([01]?\d|2[0-3])\b/i);
   if (m) {
-    let hh = parseInt(m[1], 10);
-    if (hh >= 1 && hh <= 7 && isEvening && !isMorning) hh += 12;
-    return { time24: `${pad2(hh)}:00`, matched: m[0] };
+    const rawH = parseInt(m[1], 10);
+    const { h, m: mm, explicitMer } = finalizeHour(rawH, 0, '');
+    return { time24: `${pad2(h)}:${pad2(mm)}`, matched: m[0], hadExplicitMeridiem: explicitMer };
   }
 
-  return { time24: null, matched: '' };
+  return { time24: null, matched: '', hadExplicitMeridiem: false };
 }
 
 function extractCategory(text: string, existingCategories: Category[]): { categoryName: string | null; isNew: boolean; matched: string } {
@@ -491,14 +533,23 @@ export function parseVoiceInput(
 
   // 4) Extract date & time
   const dateInfo = extractDate(trimmed);
-  const timeInfo = extractTime(trimmed);
+  const resolvedDate = dateInfo.dateKey || defaultDate;
+  const timeInfo = extractTime(trimmed, resolvedDate);
 
   // RULE #5: If user provides a time, it is ALWAYS a reminder & alarm!
   const hasExplicitTime = Boolean(timeInfo.time24);
   const isReminder = hasExplicitTime || explicitReminder;
   const hasAlarm = hasExplicitTime || explicitReminder;
-  const dueDate = dateInfo.dateKey || defaultDate;
-  const dueTime = timeInfo.time24 || (explicitReminder ? '09:00' : null);
+  let dueDate = resolvedDate;
+  let dueTime = timeInfo.time24;
+
+  // If user asked for a reminder with NO time specified, schedule 09:00 tomorrow when 09:00 already passed today
+  if (!dueTime && explicitReminder) {
+    dueTime = '09:00';
+    if (!dateInfo.dateKey && dueDate === todayKey() && new Date().getHours() >= 9) {
+      dueDate = addDaysKey(todayKey(), 1);
+    }
+  }
 
   // 5) Extract category
   const catInfo = extractCategory(trimmed, categories);
